@@ -34,6 +34,14 @@ class Order extends Model
         'admin_rejection_reason',
         'delivered_at',
         'return_date',
+        'pickup_photo',
+        'pickup_latitude',
+        'pickup_longitude',
+        'picked_up_at',
+        'return_photo',
+        'return_latitude',
+        'return_longitude',
+        'returned_to_seller_at',
     ];
 
     protected $casts = [
@@ -49,6 +57,8 @@ class Order extends Model
         'return_images' => 'array',
         'delivered_at' => 'datetime',
         'return_date' => 'date',
+        'picked_up_at' => 'datetime',
+        'returned_to_seller_at' => 'datetime',
     ];
 
     public function buyer()
@@ -79,5 +89,15 @@ class Order extends Model
     public function invoices()
     {
         return $this->hasMany(Invoice::class);
+    }
+
+    public function pickup()
+    {
+        return $this->hasOne(OrderPickup::class);
+    }
+
+    public function pickups()
+    {
+        return $this->hasMany(OrderPickup::class);
     }
 }

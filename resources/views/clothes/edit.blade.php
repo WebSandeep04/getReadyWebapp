@@ -474,6 +474,38 @@
                                 <span class="badge rounded-pill bg-success px-3">Live</span>
                             </div>
 
+                            <div class="mb-3 p-3 border rounded bg-light">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <label class="small fw-bold mb-0"><i class="bi bi-geo-alt-fill text-danger me-1"></i> Pickup Address</label>
+                                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="detectEditLocation(this)">
+                                        <i class="bi bi-crosshair me-1"></i> Use Current Location
+                                    </button>
+                                </div>
+                                <input type="text" class="form-control form-control-sm mb-2" name="location_name" id="edit_location_name"
+                                       placeholder="Full Address / Area / City / Pincode" value="{{ $cloth->location_name ?? trim(($cloth->user->address ? $cloth->user->address . ', ' : '') . ($cloth->user->city ?? '') . ($cloth->user && $cloth->user->pincode ? ' - ' . $cloth->user->pincode : '')) }}">
+                                <input type="hidden" name="latitude" id="edit_latitude" value="{{ $cloth->latitude ?? '' }}">
+                                <input type="hidden" name="longitude" id="edit_longitude" value="{{ $cloth->longitude ?? '' }}">
+                                <small id="edit_location_status" class="extra-small text-muted d-block mt-1"></small>
+                            </div>
+                            <script>
+                                function detectEditLocation(btn) {
+                                    const statusEl = document.getElementById('edit_location_status');
+                                    if (!navigator.geolocation) { statusEl.textContent = 'Geolocation not supported.'; return; }
+                                    btn.disabled = true;
+                                    navigator.geolocation.getCurrentPosition(function(pos) {
+                                        document.getElementById('edit_latitude').value = pos.coords.latitude.toFixed(7);
+                                        document.getElementById('edit_longitude').value = pos.coords.longitude.toFixed(7);
+                                        statusEl.textContent = 'Location updated.';
+                                        statusEl.className = 'extra-small text-success d-block mt-1';
+                                        btn.disabled = false;
+                                    }, function(err) {
+                                        statusEl.textContent = 'GPS error: ' + err.message;
+                                        statusEl.className = 'extra-small text-danger d-block mt-1';
+                                        btn.disabled = false;
+                                    }, { enableHighAccuracy: true, timeout: 10000 });
+                                }
+                            </script>
+
                             <button type="submit" class="btn btn-premium-save">
                                 <i class="bi bi-cloud-arrow-up me-2"></i> UPDATE CHANGES
                             </button>

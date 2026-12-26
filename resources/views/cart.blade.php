@@ -153,32 +153,26 @@
                                 });
                             @endphp
 
-                            <!-- Delivery Info -->
+                            <!-- In-Person Pickup Info -->
                             <div class="p-3 rounded-4 bg-light mb-4 border border-light-subtle">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
-                                    <span class="text-muted small fw-bold text-uppercase">Deliver to</span>
-                                    <button class="btn btn-link btn-sm p-0 text-decoration-none fw-bold" onclick="openAddressModal()">Change</button>
+                                    <span class="text-muted small fw-bold text-uppercase"><i class="bi bi-person-walking me-1"></i> In-Person Pickup</span>
+                                    <span class="badge bg-warning-subtle text-dark">No Delivery</span>
                                 </div>
-                                @if(Auth::user()->address)
-                                    <div class="d-flex align-items-start mt-2">
-                                        <i class="bi bi-geo-alt text-primary me-2" style="font-size: 1.1rem; line-height: 1.2;"></i>
-                                        <p class="text-dark small mb-0" id="displayAddress" style="line-height: 1.5;">{{ Auth::user()->address }}<br>{{ Auth::user()->city }}, {{ Auth::user()->state }} {{ Auth::user()->pincode }}</p>
+                                <p class="text-dark small mb-2" style="line-height: 1.4;">
+                                    After checkout, visit the seller's location to pick up your cloth. The seller will capture a handover photo & GPS at pickup.
+                                </p>
+                                @foreach($cartItems as $cItem)
+                                    <div class="small text-muted border-top pt-2 mt-2">
+                                        <strong class="text-dark">{{ $cItem->cloth->title }}</strong><br>
+                                        <i class="bi bi-geo-alt-fill text-danger me-1"></i>
+                                        {{ $cItem->cloth->location_name ?: ($cItem->cloth->user ? trim(implode(', ', array_filter([$cItem->cloth->user->address, $cItem->cloth->user->city, $cItem->cloth->user->state, $cItem->cloth->user->pincode]))) : 'Seller Location') }}
                                     </div>
-                                    <input type="hidden" id="finalDeliveryAddress" value="{{ Auth::user()->address }}">
-                                    <input type="hidden" id="finalDeliveryCity" value="{{ Auth::user()->city }}">
-                                    <input type="hidden" id="finalDeliveryState" value="{{ Auth::user()->state }}">
-                                    <input type="hidden" id="finalDeliveryPincode" value="{{ Auth::user()->pincode }}">
-                                @else
-                                    <div class="d-flex align-items-center gap-2 text-danger small">
-                                        <i class="bi bi-exclamation-triangle-fill"></i>
-                                        <span>No address found in profile</span>
-                                    </div>
-                                    <a href="{{ route('profile') }}" class="btn btn-sm btn-outline-danger w-100 mt-2 rounded-pill">Add Address</a>
-                                    <input type="hidden" id="finalDeliveryAddress" value="">
-                                    <input type="hidden" id="finalDeliveryCity" value="">
-                                    <input type="hidden" id="finalDeliveryState" value="">
-                                    <input type="hidden" id="finalDeliveryPincode" value="">
-                                @endif
+                                @endforeach
+                                <input type="hidden" id="finalDeliveryAddress" value="{{ Auth::user()->address ?? 'In-Person Pickup' }}">
+                                <input type="hidden" id="finalDeliveryCity" value="{{ Auth::user()->city ?? '' }}">
+                                <input type="hidden" id="finalDeliveryState" value="{{ Auth::user()->state ?? '' }}">
+                                <input type="hidden" id="finalDeliveryPincode" value="{{ Auth::user()->pincode ?? '' }}">
                             </div>
                             
                             <div class="d-flex flex-column gap-3 mb-4">
@@ -208,24 +202,17 @@
                                 </div>
                             </div>
 
-                            <!-- Payment Options -->
+                            <!-- Payment Method (Online Only) -->
                             <div class="mb-4">
-                                <label class="small fw-bold text-muted text-uppercase mb-3 d-block">Select Payment Method</label>
-                                <div class="payment-options d-flex gap-3">
-                                    <div class="payment-option flex-fill">
-                                        <input type="radio" class="btn-check" name="payment_method" id="payment_online" value="online" checked>
-                                        <label class="btn btn-outline-light text-dark w-100 p-3 rounded-4 d-flex flex-column align-items-center justify-content-center border gap-2 shadow-sm" for="payment_online">
-                                            <i class="bi bi-credit-card-2-front fs-4 text-primary"></i>
-                                            <span class="fw-bold small">ONLINE</span>
-                                        </label>
+                                <div class="p-3 rounded-4 border bg-light d-flex align-items-center justify-content-between">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <i class="bi bi-credit-card-2-front fs-4 text-primary"></i>
+                                        <div>
+                                            <div class="fw-bold small text-dark">Online Payment (Razorpay)</div>
+                                            <div class="text-muted" style="font-size: 0.75rem;">UPI, Cards, Netbanking</div>
+                                        </div>
                                     </div>
-                                    <div class="payment-option flex-fill">
-                                        <input type="radio" class="btn-check" name="payment_method" id="payment_cod" value="cod">
-                                        <label class="btn btn-outline-light text-dark w-100 p-3 rounded-4 d-flex flex-column align-items-center justify-content-center border gap-2 shadow-sm" for="payment_cod">
-                                            <i class="bi bi-cash-stack fs-4 text-success"></i>
-                                            <span class="fw-bold small">COD</span>
-                                        </label>
-                                    </div>
+                                    <i class="bi bi-check-circle-fill text-success"></i>
                                 </div>
                             </div>
                             
@@ -236,6 +223,12 @@
                                 <i class="bi bi-lock-fill me-2"></i>
                                 Place Order securely
                             </button>
+
+                            @if(app()->environment(['local', 'development', 'testing']))
+                                <button type="button" class="btn btn-outline-primary w-100 py-2 rounded-4 fw-semibold mb-3" id="testPayBtn">
+                                    <i class="bi bi-lightning-charge-fill me-1"></i> Simulate Razorpay Test Payment (Dev)
+                                </button>
+                            @endif
                             
                             <a href="/" class="btn btn-link w-100 text-muted text-decoration-none small fw-semibold">
                                 <i class="bi bi-arrow-left me-1"></i> Continue Shopping
@@ -697,15 +690,10 @@ if (checkoutBtn) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]').getAttribute('content');
 
     checkoutBtn.addEventListener('click', async function() {
-        const address = document.getElementById('finalDeliveryAddress').value.trim();
-        
-        if (!address) {
-            alert('Please add a delivery address first.');
-            return;
-        }
+        const address = (document.getElementById('finalDeliveryAddress').value || '').trim() || 'In-Person Pickup';
 
-        const paymentMethod = document.querySelector('input[name="payment_method"]:checked').value;
-        const btnText = paymentMethod === 'cod' ? 'Placing Order...' : 'Preparing Payment...';
+        const paymentMethod = 'online';
+        const btnText = 'Preparing Payment...';
         
         toggleCheckoutButton(true, btnText);
         
@@ -731,19 +719,7 @@ if (checkoutBtn) {
                 throw new Error(data.message || 'Unable to process order.');
             }
 
-            if (paymentMethod === 'cod') {
-                // Determine redirect URL properly
-                console.log('COD Order Placed:', data);
-                if (data.redirect) {
-                     window.location.href = data.redirect;
-                } else {
-                     // Fallback if redirect is missing
-                     showAlert('success', 'Order placed successfully!');
-                     window.location.href = '/orders';
-                }
-            } else {
-                launchRazorpayCheckout(data, verifyUrl, csrfToken);
-            }
+            launchRazorpayCheckout(data, verifyUrl, csrfToken);
 
         } catch (error) {
             toggleCheckoutButton(false);
@@ -753,6 +729,17 @@ if (checkoutBtn) {
 }
 
 function launchRazorpayCheckout(data, verifyUrl, csrfToken) {
+    if (typeof Razorpay === 'undefined') {
+        @if(app()->environment(['local', 'development', 'testing']))
+            verifyPayment(data.order.id, 'pay_test_' + Date.now(), verifyUrl, csrfToken);
+            return;
+        @else
+            toggleCheckoutButton(false);
+            showAlert('danger', 'Razorpay SDK failed to load. Please refresh and try again.');
+            return;
+        @endif
+    }
+
     const options = {
         key: data.razorpay.key,
         amount: data.order.amount_paise,
@@ -784,6 +771,46 @@ function launchRazorpayCheckout(data, verifyUrl, csrfToken) {
         showAlert('danger', response.error && response.error.description ? response.error.description : 'Payment failed. Please try again.');
     });
     rzp.open();
+}
+
+const testPayBtn = document.getElementById('testPayBtn');
+if (testPayBtn && checkoutBtn) {
+    testPayBtn.addEventListener('click', async function() {
+        const address = (document.getElementById('finalDeliveryAddress').value || '').trim() || 'In-Person Pickup';
+        testPayBtn.disabled = true;
+        testPayBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Simulating Razorpay...';
+        try {
+            const response = await fetch(checkoutBtn.dataset.createUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+                },
+                body: JSON.stringify({
+                    payment_method: 'online',
+                    delivery_address: address,
+                    delivery_city: document.getElementById('finalDeliveryCity').value,
+                    delivery_state: document.getElementById('finalDeliveryState').value,
+                    delivery_pincode: document.getElementById('finalDeliveryPincode').value
+                })
+            });
+            const data = await response.json();
+            if (!response.ok || !data.success) {
+                throw new Error(data.message || 'Unable to create test order.');
+            }
+            await verifyPayment(
+                data.order.id,
+                'pay_test_' + Date.now(),
+                checkoutBtn.dataset.verifyUrl,
+                document.querySelector('meta[name="csrf-token"]').getAttribute('content')
+            );
+        } catch (error) {
+            testPayBtn.disabled = false;
+            testPayBtn.innerHTML = '<i class="bi bi-lightning-charge-fill me-1"></i> Simulate Razorpay Test Payment (Dev)';
+            showAlert('danger', error.message);
+        }
+    });
 }
 
 async function verifyPayment(orderId, paymentId, verifyUrl, csrfToken) {

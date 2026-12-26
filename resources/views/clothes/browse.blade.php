@@ -710,6 +710,24 @@
                                        autocomplete="off">
                             </div>
                         </div>
+
+                        <!-- Nearest Location Filter -->
+                        <div class="location-section d-flex align-items-center gap-2 flex-wrap">
+                            <input type="hidden" id="buyerLat" value="{{ request('lat') }}">
+                            <input type="hidden" id="buyerLng" value="{{ request('lng') }}">
+                            <button type="button" id="detectLocationBtn" class="btn btn-sm btn-outline-warning text-dark fw-semibold" title="Find clothes near my current GPS location">
+                                <i class="bi bi-geo-alt-fill text-danger"></i> <span id="detectLocationLabel">Near Me</span>
+                            </button>
+                            <input type="text" id="locationQueryInput" class="form-control form-control-sm" style="width: 150px;"
+                                   placeholder="City / Pincode..." value="{{ request('location_query') }}">
+                            <select id="radiusFilter" class="form-select form-select-sm" style="width: 120px;">
+                                <option value="">Any distance</option>
+                                <option value="5" {{ request('radius') == '5' ? 'selected' : '' }}>Within 5 km</option>
+                                <option value="10" {{ request('radius') == '10' ? 'selected' : '' }}>Within 10 km</option>
+                                <option value="25" {{ request('radius') == '25' ? 'selected' : '' }}>Within 25 km</option>
+                                <option value="50" {{ request('radius') == '50' ? 'selected' : '' }}>Within 50 km</option>
+                            </select>
+                        </div>
                         
                         <div class="header-date-filter d-flex align-items-center">
                             <div class="input-group">
@@ -727,7 +745,8 @@
                         </div>
                         <div class="sort-section">
                             <select name="sort_by" id="sortBy" class="form-select sort-filter">
-                                <option value="default" {{ request('sort_by', 'default') === 'default' ? 'selected' : '' }}>Sort by default</option>
+                                <option value="nearest" {{ request('sort_by', 'nearest') === 'nearest' ? 'selected' : '' }}>Nearest First</option>
+                                <option value="default" {{ request('sort_by') === 'default' ? 'selected' : '' }}>Newest / Default</option>
                                 <option value="rdm_low" {{ request('sort_by') === 'rdm_low' ? 'selected' : '' }}>Best Value (RDM)</option>
                                 <option value="price_low" {{ request('sort_by') === 'price_low' ? 'selected' : '' }}>Price: Low to High</option>
                                 <option value="price_high" {{ request('sort_by') === 'price_high' ? 'selected' : '' }}>Price: High to Low</option>
@@ -813,10 +832,14 @@ $(document).ready(function() {
             price_max: $('input[name="price_max"]').val() || '',
             deal_type: $('input[name="deal_type"]:checked').val() || 'all',
             rdm_priority: $('#rdmFilter').is(':checked') ? '1' : '',
-            sort_by: $('#sortBy').val() || 'default',
+            sort_by: $('#sortBy').val() || 'nearest',
             search: $('.search-section input[name="search"]').val() || '',
             from_date: $('#fromDateFilter').val() || '',
-            to_date: $('#toDateFilter').val() || ''
+            to_date: $('#toDateFilter').val() || '',
+            lat: $('#buyerLat').val() || '',
+            lng: $('#buyerLng').val() || '',
+            radius: $('#radiusFilter').val() || '',
+            location_query: $('#locationQueryInput').val() || ''
         };
         
         // Collect checked checkboxes
@@ -915,9 +938,95 @@ $(document).ready(function() {
     const debouncedLoadProducts = debounce(loadProducts, 300);
     
     // Handle all filter changes (Sidebar & Mobile Bar)
-    $(document).on('change', '.sidebar-filters input, .mobile-filter-bar input, #sortBy', function() {
+    $(document).on('change', '.sidebar-filters input, .mobile-filter-bar input, #sortBy, #radiusFilter', function() {
         debouncedLoadProducts(1);
     });
+
+    $('#locationQueryInput').on('input', function() {
+        debouncedLoadProducts(1);
+    });
+
+    // Restore saved GPS location or auto-detect on load so nearest products show by default
+    if (!$('#buyerLat').val() && localStorage.getItem('gr_buyer_lat') && localStorage.getItem('gr_buyer_lng')) {
+        $('#buyerLat').val(localStorage.getItem('gr_buyer_lat'));
+        $('#buyerLng').val(localStorage.getItem('gr_buyer_lng'));
+        $('#detectLocationLabel').text('Near Me (On)');
+        loadProducts(1);
+    } else if (!$('#buyerLat').val() && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+            function(pos) {
+                const lat = pos.coords.latitude.toFixed(7);
+                const lng = pos.coords.longitude.toFixed(7);
+                $('#buyerLat').val(lat);
+                $('#buyerLng').val(lng);
+                localStorage.setItem('gr_buyer_lat', lat);
+                localStorage.setItem('gr_buyer_lng', lng);
+                $('#detectLocationLabel').text('Near Me (On)');
+                loadProducts(1);
+            },
+            function() {
+                // Silent fallback if user denies location
+            },
+            { enableHighAccuracy: false, timeout: 8000 }
+        );
+    }
+
+    $('#detectLocationBtn').on('click', function() {
+        const $btn = $(this);
+        const $label = $('#detectLocationLabel');
+        if (!navigator.geolocation) {
+            alert('Geolocation is not supported by your browser.');
+            return;
+        }
+        $btn.prop('disabled', true);
+        $label.text('Locating...');
+        navigator.geolocation.getCurrentPosition(
+            function(pos) {
+                const lat = pos.coords.latitude.toFixed(7);
+                const lng = pos.coords.longitude.toFixed(7);
+                $('#buyerLat').val(lat);
+                $('#buyerLng').val(lng);
+                localStorage.setItem('gr_buyer_lat', lat);
+                localStorage.setItem('gr_buyer_lng', lng);
+                $('#sortBy').val('nearest');
+                $label.text('Near Me (On)');
+                $btn.prop('disabled', false);
+                loadProducts(1);
+            },
+            function(err) {
+                alert('Unable to get your location: ' + err.message);
+                $label.text('Near Me');
+                $btn.prop('disabled', false);
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+        );
+    });
+
+    @if(!empty(config('services.google_maps.api_key')))
+    window.initBrowsePlaces = function() {
+        const input = document.getElementById('locationQueryInput');
+        if (!input || !window.google || !google.maps.places) return;
+        const ac = new google.maps.places.Autocomplete(input);
+        ac.addListener('place_changed', function() {
+            const place = ac.getPlace();
+            if (place.geometry && place.geometry.location) {
+                const lat = place.geometry.location.lat().toFixed(7);
+                const lng = place.geometry.location.lng().toFixed(7);
+                $('#buyerLat').val(lat);
+                $('#buyerLng').val(lng);
+                localStorage.setItem('gr_buyer_lat', lat);
+                localStorage.setItem('gr_buyer_lng', lng);
+                $('#sortBy').val('nearest');
+                loadProducts(1);
+            }
+        });
+    };
+    const gmapsScript = document.createElement('script');
+    gmapsScript.src = 'https://maps.googleapis.com/maps/api/js?key={{ config('services.google_maps.api_key') }}&libraries=places&callback=initBrowsePlaces';
+    gmapsScript.async = true;
+    gmapsScript.defer = true;
+    document.head.appendChild(gmapsScript);
+    @endif
 
     // Prevent mobile dropdown from closing when clicking inside
     $(document).on('click', '.filter-pill-dropdown .dropdown-menu', function (e) {

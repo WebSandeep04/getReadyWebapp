@@ -167,7 +167,8 @@ class ClothController extends Controller
             'title', 'description', 'category', 'gender', 'brand', 'fabric', 'color', 
             'chest_bust', 'waist', 'length', 'shoulder', 
             'sleeve_length', 'measurement_unit', 'size', 'fit_type', 'condition', 'defects', 
-            'rent_price', 'is_purchased', 'selling_price', 'security_deposit', 'mrp', 'sku'
+            'rent_price', 'is_purchased', 'selling_price', 'security_deposit', 'mrp', 'sku',
+            'latitude', 'longitude', 'location_name'
         ]);
 
         // Map request fields to database column names with _id suffix if they don't match
@@ -297,6 +298,9 @@ class ClothController extends Controller
             'rent_price' => 'required|numeric|min:0',
             'security_deposit' => 'required|numeric|min:0',
             'measurement_unit' => 'nullable|string|in:inch,cm',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'location_name' => 'nullable|string|max:255',
             'images' => 'required|array|min:3|max:4',
             'images.*' => 'image|mimes:jpeg,png,jpg,gif',
 
@@ -308,6 +312,15 @@ class ClothController extends Controller
         }
 
         return \DB::transaction(function() use ($request) {
+            $user = Auth::user();
+            $lat = $request->input('latitude') ?: ($user->latitude ?? null);
+            $lng = $request->input('longitude') ?: ($user->longitude ?? null);
+            $locName = $request->input('location_name') ?: trim(implode(', ', array_filter([$user->address ?? null, $user->city ?? null, $user->state ?? null, $user->pincode ?? null])));
+
+            if ($lat && $lng && $user && (!$user->latitude || !$user->longitude)) {
+                $user->update(['latitude' => $lat, 'longitude' => $lng]);
+            }
+
             // Create the cloth record
             $cloth = Cloth::create([
                 'user_id' => Auth::id(),
@@ -336,6 +349,9 @@ class ClothController extends Controller
                 'shoulder' => $request->input('shoulder'),
                 'sleeve_length' => $request->input('sleeve_length'),
                 'measurement_unit' => $request->input('measurement_unit', 'inch'),
+                'latitude' => $lat,
+                'longitude' => $lng,
+                'location_name' => $locName ?: null,
             ]);
 
             // Handle image uploads

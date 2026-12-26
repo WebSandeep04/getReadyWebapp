@@ -33,6 +33,9 @@ class Cloth extends Model
         'is_purchased',
         'security_deposit',
         'is_available',
+        'latitude',
+        'longitude',
+        'location_name',
         'sku',
         'chest_bust',
         'waist',
@@ -134,11 +137,11 @@ class Cloth extends Model
     }
 
     /**
-     * Get the estimated net payout for the seller (for 4 days).
+     * Get the estimated net payout for the seller (for 1 day).
      */
     public function getNetSellerPayoutAttribute()
     {
-        $pricing = (new \App\Services\PriceCalculatorService())->calculate($this, 4);
+        $pricing = (new \App\Services\PriceCalculatorService())->calculate($this, 1);
         return $pricing['net_seller_payout'];
     }
 

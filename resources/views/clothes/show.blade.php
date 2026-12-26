@@ -222,6 +222,19 @@
             <span class="opacity-25">|</span>
             <span class="small text-uppercase tracking-wider">Product Code: #{{ str_pad($cloth->id, 5, '0', STR_PAD_LEFT) }}</span>
           </p>
+          @php
+            $fullShowAddr = $cloth->location_name
+              ?: ($cloth->user ? trim(implode(', ', array_filter([$cloth->user->address, $cloth->user->city, $cloth->user->state, $cloth->user->pincode]))) : 'Seller Location');
+          @endphp
+          <div class="mt-2 d-flex flex-wrap align-items-center gap-2">
+            <span class="badge bg-light text-dark border px-3 py-2 text-wrap text-start">
+              <i class="bi bi-geo-alt-fill text-danger me-1"></i>
+              Pickup Address: {{ $fullShowAddr ?: 'Seller Location' }}
+            </span>
+            <span class="badge bg-warning-subtle text-dark border px-3 py-2">
+              <i class="bi bi-person-walking me-1"></i> In-Person Pickup & Return
+            </span>
+          </div>
         </div>
 
         <div class="info-specs-grid mb-4">
@@ -336,9 +349,9 @@
                 <div class="price-container ">
                   <div class="d-flex align-items-baseline gap-2">
                     <h2 class="mb-0 text-dark fw-bold" style="font-size: 2.2rem; letter-spacing: -0.02em; font-weight: 800;">₹{{ number_format($cloth->display_rent_price) }}</h2>
-                    <span class="text-muted fw-medium" style="font-size: 1.0rem;"> /4 days</span>
+                    <span class="text-muted fw-medium" style="font-size: 1.0rem;"> /day</span>
                   </div>
-                  <p class="text-muted small mt-1 mb-2" style="font-size: 0.95rem;">₹{{ number_format($cloth->display_rent_price / 4) }} per additional day (after 4 days)</p>
+                  <p class="text-muted small mt-1 mb-2" style="font-size: 0.95rem;">Minimum 1 day rental (return next day)</p>
                   
                     <div class="financial-details pt-2 mt-2 border-top" style="border-color: #f1f5f9 !important;">
                       @if($cloth->mrp)
@@ -571,11 +584,10 @@ $(document).ready(function() {
         onChange: function(selectedDates, dateStr, instance) {
             if (selectedDates.length > 0) {
                 const startDate = selectedDates[0];
-                endPicker.set("minDate", startDate);
-                
-                const endDate = new Date(startDate);
-                endDate.setDate(endDate.getDate() + 3);
-                endPicker.setDate(endDate);
+                const nextDay = new Date(startDate);
+                nextDay.setDate(nextDay.getDate() + 1);
+                endPicker.set("minDate", nextDay);
+                endPicker.setDate(nextDay);
                 
                 calculateRental();
             }
@@ -597,18 +609,13 @@ $(document).ready(function() {
             }
 
             const diffTime = Math.abs(end - start);
-            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+            const diffDays = Math.max(1, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
             
             currentRentalDays = diffDays;
-            $('#rental-details-duration').text(diffDays + " days");
+            $('#rental-details-duration').text(diffDays + (diffDays === 1 ? " day" : " days"));
             
-            const basePrice = {{ $cloth->display_rent_price }};
-            const dailyRate = basePrice / 4;
-            let totalPrice = basePrice;
-            
-            if (diffDays > 4) {
-                totalPrice += (diffDays - 4) * dailyRate;
-            }
+            const dailyRate = {{ $cloth->display_rent_price }};
+            const totalPrice = dailyRate * diffDays;
 
             currentRentalCost = totalPrice;
             const securityDeposit = {{ $cloth->security_deposit }};

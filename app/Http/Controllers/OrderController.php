@@ -3,10 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Order;
+use App\Models\OrderPickup;
 use App\Models\Payment;
+use App\Models\Notification;
 use App\Services\AvailabilityService;
-use App\Services\XpressbeesService;
 use Exception;
+use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -18,7 +20,7 @@ class OrderController extends Controller
     {
         $showFilters = false;
 
-        $orders = Order::with(['payments', 'shipments', 'invoices'])
+        $orders = Order::with(['payments', 'shipments', 'invoices', 'pickup', 'pickups', 'items.cloth.user'])
             ->where('buyer_id', Auth::id())
             ->where('status', '!=', 'Pending')
             ->latest()
@@ -44,7 +46,7 @@ class OrderController extends Controller
                 })->with(['cloth' => function($q) {
                     $q->with(['category', 'brand', 'size', 'color', 'fabric', 'condition', 'fitType', 'bottomType']);
                 }]);
-            }, 'buyer', 'payments', 'invoices'])
+            }, 'buyer', 'payments', 'invoices', 'pickup', 'pickups'])
             ->latest()
             ->paginate(10);
 
@@ -141,21 +143,10 @@ class OrderController extends Controller
 
     public function cancel($id)
     {
-        $order = Order::with(['items.cloth', 'payments', 'shipments'])->where('buyer_id', Auth::id())->findOrFail($id);
+        $order = Order::with(['items.cloth', 'payments'])->where('buyer_id', Auth::id())->findOrFail($id);
 
-        if (!in_array($order->status, ['Pending', 'Confirmed', 'Order Confirmed & Shipment Created'])) {
-            return back()->with('error', 'Only Pending, Confirmed or recently shipped orders can be cancelled.');
-        }
-
-        // Cancel shipment if any
-        if ($order->status === 'Order Confirmed & Shipment Created') {
-            $forwardShipment = $order->shipments()->where('type', 'forward')->where('status', '!=', 'Cancelled')->first();
-            if ($forwardShipment && $forwardShipment->waybill_number) {
-                $xpressbees = app(XpressbeesService::class);
-                $xpressbees->cancelShipment($forwardShipment->waybill_number);
-                $forwardShipment->status = 'Cancelled';
-                $forwardShipment->save();
-            }
+        if (!in_array($order->status, ['Pending', 'Confirmed'])) {
+            return back()->with('error', 'Only Pending or Confirmed orders before pickup can be cancelled.');
         }
 
         // Cancel order
@@ -200,6 +191,153 @@ class OrderController extends Controller
         }
 
         return back()->with('success', 'Order cancelled successfully and full refund initiated.');
+    }
+
+    /**
+     * Seller confirms in-person cloth handover with buyer photo and GPS coordinates.
+     */
+    public function confirmHandover(Request $request, $id)
+    {
+        $sellerId = Auth::id();
+        $order = Order::with('items.cloth')->whereHas('items.cloth', function ($q) use ($sellerId) {
+            $q->where('user_id', $sellerId);
+        })->findOrFail($id);
+
+        if (in_array($order->status, ['Pending', 'Cancelled', 'Returned'])) {
+            return back()->with('error', 'Pickup cannot be confirmed for this order status.');
+        }
+
+        $alreadyPickedUp = OrderPickup::where('order_id', $order->id)
+            ->where('seller_id', $sellerId)
+            ->whereNotNull('pickup_photo')
+            ->exists();
+
+        if ($alreadyPickedUp) {
+            return back()->with('error', 'You have already confirmed pickup for your items in this order.');
+        }
+
+        $request->validate([
+            'pickup_photo' => 'required|image|mimes:jpeg,png,jpg,webp|max:5120',
+            'pickup_latitude' => 'required|numeric|between:-90,90',
+            'pickup_longitude' => 'required|numeric|between:-180,180',
+        ]);
+
+        $photoPath = $request->file('pickup_photo')->store('handovers', 'public');
+
+        OrderPickup::updateOrCreate(
+            ['order_id' => $order->id, 'seller_id' => $sellerId],
+            [
+                'buyer_id' => $order->buyer_id,
+                'pickup_photo' => $photoPath,
+                'pickup_latitude' => $request->pickup_latitude,
+                'pickup_longitude' => $request->pickup_longitude,
+                'picked_up_at' => now(),
+                'status' => 'picked_up',
+            ]
+        );
+
+        // Determine if all sellers in this order have confirmed pickup
+        $totalSellers = $order->items->pluck('cloth.user_id')->filter()->unique()->count();
+        $pickedUpSellers = OrderPickup::where('order_id', $order->id)
+            ->whereNotNull('pickup_photo')
+            ->distinct('seller_id')
+            ->count('seller_id');
+
+        $newStatus = ($pickedUpSellers >= $totalSellers) ? 'Picked Up' : 'Partially Picked Up';
+
+        $order->update([
+            'pickup_photo' => $photoPath,
+            'pickup_latitude' => $request->pickup_latitude,
+            'pickup_longitude' => $request->pickup_longitude,
+            'picked_up_at' => now(),
+            'delivered_at' => $order->delivered_at ?? now(),
+            'status' => $newStatus,
+        ]);
+
+        Notification::create([
+            'user_id' => $order->buyer_id,
+            'title' => 'Cloth Picked Up — Rental Active',
+            'message' => "Seller confirmed pickup for Order #{$order->id}.",
+            'type' => 'success',
+            'icon' => 'bi-camera-fill',
+            'data' => ['order_id' => $order->id],
+            'read' => false,
+        ]);
+
+        return back()->with('success', 'Pickup confirmed with photo!');
+    }
+
+    /**
+     * Buyer confirms returning the rented cloth to a specific seller with photo and location.
+     */
+    public function confirmReturn(Request $request, $id)
+    {
+        $order = Order::with('items.cloth')->where('buyer_id', Auth::id())->findOrFail($id);
+
+        if (!in_array($order->status, ['Picked Up', 'Partially Picked Up', 'Delivered', 'Partially Returned'])) {
+            return back()->with('error', 'Only picked up orders can be marked as returned.');
+        }
+
+        $request->validate([
+            'return_photo' => 'required|image|mimes:jpeg,png,jpg,webp|max:5120',
+            'return_latitude' => 'required|numeric|between:-90,90',
+            'return_longitude' => 'required|numeric|between:-180,180',
+            'seller_id' => 'nullable|integer',
+        ]);
+
+        $firstItem = $order->items->first();
+        $sellerId = $request->input('seller_id') ?: ($firstItem && $firstItem->cloth ? $firstItem->cloth->user_id : null);
+
+        $photoPath = $request->file('return_photo')->store('returns', 'public');
+
+        OrderPickup::updateOrCreate(
+            ['order_id' => $order->id, 'seller_id' => $sellerId],
+            [
+                'buyer_id' => $order->buyer_id,
+                'return_photo' => $photoPath,
+                'return_latitude' => $request->return_latitude,
+                'return_longitude' => $request->return_longitude,
+                'returned_at' => now(),
+                'status' => 'returned',
+            ]
+        );
+
+        // Determine if all rental sellers in this order have received returns
+        $rentalSellerIds = $order->items
+            ->where('purchase_type', '!=', 'buy')
+            ->pluck('cloth.user_id')
+            ->filter()
+            ->unique();
+
+        $returnedSellers = OrderPickup::where('order_id', $order->id)
+            ->whereNotNull('return_photo')
+            ->distinct('seller_id')
+            ->count('seller_id');
+
+        $newStatus = ($returnedSellers >= $rentalSellerIds->count()) ? 'Returned' : 'Partially Returned';
+
+        $order->update([
+            'return_photo' => $photoPath,
+            'return_latitude' => $request->return_latitude,
+            'return_longitude' => $request->return_longitude,
+            'returned_to_seller_at' => now(),
+            'status' => $newStatus,
+        ]);
+
+        // Notify the specific seller
+        if ($sellerId) {
+            Notification::create([
+                'user_id' => $sellerId,
+                'title' => 'Cloth Returned by Buyer',
+                'message' => "Buyer uploaded return proof photo for Order #{$order->id} and marked it as returned.",
+                'type' => 'success',
+                'icon' => 'bi-check2-all',
+                'data' => ['order_id' => $order->id],
+                'read' => false,
+            ]);
+        }
+
+        return back()->with('success', 'Cloth return confirmed with photo!');
     }
 }
 

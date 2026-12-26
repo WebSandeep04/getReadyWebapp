@@ -178,46 +178,86 @@ class ProductController extends Controller
             $query->where('mrp', '<=', $request->mrp_max);
         }
 
-        // Sorting
-        $sortBy = $request->get('sort_by', 'default');
+        // Location-based search & nearest distance calculation
+        $buyerLat = $request->filled('lat') && is_numeric($request->lat)
+            ? (float) $request->lat
+            : (auth()->check() && auth()->user()->latitude ? (float) auth()->user()->latitude : null);
+        $buyerLng = $request->filled('lng') && is_numeric($request->lng)
+            ? (float) $request->lng
+            : (auth()->check() && auth()->user()->longitude ? (float) auth()->user()->longitude : null);
+
+        if ($buyerLat !== null && $buyerLng !== null) {
+            $latExpr = 'COALESCE(clothes.latitude, (SELECT u.latitude FROM users u WHERE u.id = clothes.user_id))';
+            $lngExpr = 'COALESCE(clothes.longitude, (SELECT u.longitude FROM users u WHERE u.id = clothes.user_id))';
+            $haversine = "(6371 * ACOS(LEAST(1, GREATEST(-1, COS(RADIANS(?)) * COS(RADIANS({$latExpr})) * COS(RADIANS({$lngExpr}) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS({$latExpr}))))))";
+
+            $query->select('clothes.*')
+                  ->selectRaw("CASE WHEN {$latExpr} IS NOT NULL AND {$lngExpr} IS NOT NULL THEN {$haversine} ELSE NULL END AS distance_km", [$buyerLat, $buyerLng, $buyerLat]);
+
+            if ($request->filled('radius') && is_numeric($request->radius) && (float) $request->radius > 0) {
+                $radius = (float) $request->radius;
+                $query->whereRaw("{$latExpr} IS NOT NULL AND {$lngExpr} IS NOT NULL AND {$haversine} <= ?", [$buyerLat, $buyerLng, $buyerLat, $radius]);
+            }
+        }
+
+        if ($request->filled('location_query')) {
+            $loc = trim($request->location_query);
+            $query->where(function($lq) use ($loc) {
+                $lq->where('clothes.location_name', 'like', "%{$loc}%")
+                   ->orWhereHas('user', function($uq) use ($loc) {
+                       $uq->where('city', 'like', "%{$loc}%")
+                          ->orWhere('pincode', 'like', "%{$loc}%")
+                          ->orWhere('address', 'like', "%{$loc}%");
+                   });
+            });
+        }
+
+        // Sorting (Nearest First by default)
+        $sortBy = $request->get('sort_by', 'nearest');
         
         // Handle RDM Priority override
         if ($request->input('rdm_priority') == '1') {
             $sortBy = 'rdm_low';
         }
 
-        switch ($sortBy) {
-            case 'price_low':
-                $query->orderBy('rent_price', 'asc');
-                break;
-            case 'price_high':
-                $query->orderBy('rent_price', 'desc');
-                break;
-            case 'mrp_low':
-                $query->orderBy('mrp', 'asc');
-                break;
-            case 'mrp_high':
-                $query->orderBy('mrp', 'desc');
-                break;
-            case 'rating_high':
-                $query->orderByRaw('(SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_reviews.cloth_id = clothes.id) desc');
-                break;
-            case 'rating_low':
-                $query->orderByRaw('(SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_reviews.cloth_id = clothes.id) asc');
-                break;
-            case 'rdm_low':
-                $query->orderByRaw('rent_price / NULLIF(mrp, 0) asc')
-                    ->orderBy('mrp', 'desc');
-                break;
-            case 'newest':
-                $query->orderBy('created_at', 'desc');
-                break;
-            case 'oldest':
-                $query->orderBy('created_at', 'asc');
-                break;
-            default:
-                $query->orderBy('created_at', 'desc');
-                break;
+        if (($sortBy === 'nearest' || ($sortBy === 'default' && $buyerLat !== null && $buyerLng !== null)) && $buyerLat !== null && $buyerLng !== null) {
+            $query->orderByRaw('distance_km IS NULL ASC')
+                  ->orderBy('distance_km', 'asc')
+                  ->orderBy('clothes.created_at', 'desc');
+        } else {
+            switch ($sortBy) {
+                case 'price_low':
+                    $query->orderBy('rent_price', 'asc');
+                    break;
+                case 'price_high':
+                    $query->orderBy('rent_price', 'desc');
+                    break;
+                case 'mrp_low':
+                    $query->orderBy('mrp', 'asc');
+                    break;
+                case 'mrp_high':
+                    $query->orderBy('mrp', 'desc');
+                    break;
+                case 'rating_high':
+                    $query->orderByRaw('(SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_reviews.cloth_id = clothes.id) desc');
+                    break;
+                case 'rating_low':
+                    $query->orderByRaw('(SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_reviews.cloth_id = clothes.id) asc');
+                    break;
+                case 'rdm_low':
+                    $query->orderByRaw('rent_price / NULLIF(mrp, 0) asc')
+                        ->orderBy('mrp', 'desc');
+                    break;
+                case 'newest':
+                    $query->orderBy('created_at', 'desc');
+                    break;
+                case 'oldest':
+                    $query->orderBy('created_at', 'asc');
+                    break;
+                default:
+                    $query->orderBy('created_at', 'desc');
+                    break;
+            }
         }
 
         // Pagination
@@ -271,8 +311,15 @@ class ProductController extends Controller
                 ];
             });
 
-        // Fetch matching products
-        $clothes = Cloth::with(['images', 'brand', 'category'])
+        // Fetch matching products (nearest first if location is available)
+        $buyerLat = $request->filled('lat') && is_numeric($request->lat)
+            ? (float) $request->lat
+            : (auth()->check() && auth()->user()->latitude ? (float) auth()->user()->latitude : null);
+        $buyerLng = $request->filled('lng') && is_numeric($request->lng)
+            ? (float) $request->lng
+            : (auth()->check() && auth()->user()->longitude ? (float) auth()->user()->longitude : null);
+
+        $clothesQuery = Cloth::with(['images', 'brand', 'category'])
             ->where('is_approved', 1)
             ->where('is_available', true)
             ->where(function($q) use ($search) {
@@ -283,9 +330,19 @@ class ProductController extends Controller
                   ->orWhereHas('category', function($cq) use ($search) {
                       $cq->where('name', 'like', "%{$search}%");
                   });
-            })
-            ->limit(10)
-            ->get();
+            });
+
+        if ($buyerLat !== null && $buyerLng !== null) {
+            $latExpr = 'COALESCE(clothes.latitude, (SELECT u.latitude FROM users u WHERE u.id = clothes.user_id))';
+            $lngExpr = 'COALESCE(clothes.longitude, (SELECT u.longitude FROM users u WHERE u.id = clothes.user_id))';
+            $haversine = "(6371 * ACOS(LEAST(1, GREATEST(-1, COS(RADIANS(?)) * COS(RADIANS({$latExpr})) * COS(RADIANS({$lngExpr}) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS({$latExpr}))))))";
+            $clothesQuery->select('clothes.*')
+                ->selectRaw("CASE WHEN {$latExpr} IS NOT NULL AND {$lngExpr} IS NOT NULL THEN {$haversine} ELSE NULL END AS distance_km", [$buyerLat, $buyerLng, $buyerLat])
+                ->orderByRaw('distance_km IS NULL ASC')
+                ->orderBy('distance_km', 'asc');
+        }
+
+        $clothes = $clothesQuery->limit(10)->get();
 
         $products = $clothes->map(function($cloth) {
             return [

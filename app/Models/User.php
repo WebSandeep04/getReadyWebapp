@@ -25,6 +25,8 @@ class User extends Authenticatable
         'state',
         'city',
         'pincode',
+        'latitude',
+        'longitude',
         'age',
         'gstin',
         'is_gst',

@@ -157,11 +157,92 @@
                                         <span class="badge badge-approved">SALE</span>
                                     @endif
                                 </div>
-                                <span class="status-badge {{ strtolower($order->status) == 'delivered' ? 'badge-approved' : (strtolower($order->status) == 'cancelled' ? 'badge-rejected' : 'badge-pending') }}">
+                                <span class="status-badge {{ in_array(strtolower($order->status), ['delivered', 'picked up', 'returned']) ? 'badge-approved' : (strtolower($order->status) == 'cancelled' ? 'badge-rejected' : 'badge-pending') }}">
                                     {{ $order->status }}
                                 </span>
                             </div>
                         </div>
+
+                        @php
+                            $firstSaleItem = $order->items->first();
+                            $saleCloth = $firstSaleItem ? $firstSaleItem->cloth : null;
+                            $saleSeller = $saleCloth ? $saleCloth->user : null;
+                            $saleClothLoc = ($saleCloth && $saleCloth->location_name && !str_starts_with(trim($saleCloth->location_name), 'In-Person Pickup'))
+                                ? $saleCloth->location_name
+                                : null;
+                            $saleItemAddr = $firstSaleItem ? trim(implode(', ', array_filter([$firstSaleItem->seller_address, $firstSaleItem->seller_city, $firstSaleItem->seller_state, $firstSaleItem->seller_pincode]))) : '';
+                            $saleUserAddr = $saleSeller ? trim(implode(', ', array_filter([$saleSeller->address, $saleSeller->city, $saleSeller->state, $saleSeller->pincode]))) : '';
+                            $fullPickupAddr = $saleClothLoc ?: ($saleItemAddr ?: ($saleUserAddr ?: 'Seller Location'));
+                            $myPickup = $order->pickups->firstWhere('seller_id', auth()->id()) ?? $order->pickup;
+
+                            $buyerObj = $order->buyer;
+                            $buyerPhone = ($buyerObj && $buyerObj->phone) ? $buyerObj->phone : ($order->buyer_phone ?? null);
+                            $buyerProfileAddr = $buyerObj ? trim(implode(', ', array_filter([
+                                ($buyerObj->address && !str_starts_with(trim($buyerObj->address), 'In-Person Pickup')) ? $buyerObj->address : null,
+                                $buyerObj->city,
+                                $buyerObj->state,
+                                $buyerObj->pincode,
+                            ]))) : '';
+                            $orderDeliveryAddr = trim(implode(', ', array_filter([
+                                ($order->delivery_address && !str_starts_with(trim($order->delivery_address), 'In-Person Pickup')) ? $order->delivery_address : null,
+                                $order->delivery_city,
+                                $order->delivery_state,
+                                $order->delivery_pincode,
+                            ])));
+                            $fullBuyerAddr = $buyerProfileAddr ?: $orderDeliveryAddr;
+                        @endphp
+
+                        <!-- Highlighted Buyer Contact & Address Section -->
+                        <div class="mx-3 mb-3 p-3 rounded-3 border" style="background: #f8faff; border-left: 4px solid #3b82f6 !important;">
+                            <div class="small fw-bold text-primary text-uppercase mb-1" style="letter-spacing: 0.04em;">
+                                <i class="bi bi-person-lines-fill me-1"></i> Buyer Contact &amp; Address
+                            </div>
+                            <div class="small text-dark mb-1">
+                                <strong>{{ $buyerObj->name ?? ($order->buyer_name ?? 'Buyer') }}</strong>
+                                @if($buyerPhone)
+                                    · <a href="tel:{{ $buyerPhone }}" class="fw-semibold text-decoration-none"><i class="bi bi-telephone-fill text-success me-1"></i>{{ $buyerPhone }}</a>
+                                @endif
+                            </div>
+                            <div class="small text-muted">
+                                <i class="bi bi-geo-alt-fill text-danger me-1"></i>
+                                {{ $fullBuyerAddr ?: 'Address not provided by buyer' }}
+                            </div>
+                            <div class="small text-muted mt-1">
+                                <i class="bi bi-shop text-primary me-1"></i>
+                                <strong>Pickup Address:</strong> {{ $fullPickupAddr }}
+                            </div>
+                        </div>
+                        @if($myPickup && $myPickup->pickup_photo)
+                            <div class="px-3 pb-2 d-flex align-items-center gap-3 small text-muted">
+                                <a href="{{ asset('storage/' . $myPickup->pickup_photo) }}" target="_blank" class="text-decoration-none">
+                                    <img src="{{ asset('storage/' . $myPickup->pickup_photo) }}" alt="Pickup Proof" style="width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid #e2e8f0;">
+                                </a>
+                                <div>
+                                    <div class="fw-semibold text-dark">Pickup Verified</div>
+                                    <div>
+                                        <i class="bi bi-geo-alt-fill text-danger"></i>
+                                        {{ $fullPickupAddr }}
+                                        @if($myPickup->picked_up_at) · {{ $myPickup->picked_up_at->format('d M, h:i A') }} @endif
+                                    </div>
+                                </div>
+                            </div>
+                        @endif
+
+                        @if($myPickup && $myPickup->return_photo)
+                            <div class="px-3 pb-2 d-flex align-items-center gap-3 small text-muted">
+                                <a href="{{ asset('storage/' . $myPickup->return_photo) }}" target="_blank" class="text-decoration-none">
+                                    <img src="{{ asset('storage/' . $myPickup->return_photo) }}" alt="Return Proof" style="width: 44px; height: 44px; object-fit: cover; border-radius: 8px; border: 1px solid #e2e8f0;">
+                                </a>
+                                <div>
+                                    <div class="fw-semibold text-success">Return Verified</div>
+                                    <div>
+                                        <i class="bi bi-geo-alt-fill text-success"></i>
+                                        {{ $fullPickupAddr }}
+                                        @if($myPickup->returned_at) · {{ $myPickup->returned_at->format('d M, h:i A') }} @endif
+                                    </div>
+                                </div>
+                            </div>
+                        @endif
 
                         <div class="sale-footer">
                             <div class="sale-amount-section">
@@ -169,7 +250,13 @@
                                 <span class="value">₹{{ number_format($order->items->sum('price'), 2) }}</span>
                             </div>
 
-                            <div class="sale-actions">
+                            <div class="sale-actions d-flex flex-wrap gap-2">
+                                @if(!in_array($order->status, ['Pending', 'Cancelled', 'Returned']) && (!$myPickup || !$myPickup->pickup_photo))
+                                    <button type="button" class="btn btn-primary btn-sale-action px-3"
+                                            onclick="openHandoverModal({{ $order->id }}, '{{ addslashes($order->buyer->name ?? $order->buyer_name) }}')">
+                                        <i class="bi bi-camera-fill me-1"></i> CONFIRM PICKUP (PHOTO)
+                                    </button>
+                                @endif
 
                                 @if($canRate)
                                     @if($hasRated)
@@ -351,7 +438,93 @@
             ratingInput.value = '';
         }
     });
+
+    function openHandoverModal(orderId, buyerName) {
+        const form = document.getElementById('handoverForm');
+        form.action = '/orders/' + orderId + '/handover';
+        document.getElementById('handover_buyer_name').textContent = buyerName || 'Buyer';
+        document.getElementById('handover_photo_preview').style.display = 'none';
+        document.getElementById('pickup_photo_input').value = '';
+        $('#handoverModal').modal('show');
+        captureHandoverGPS();
+    }
+
+    function previewHandoverPhoto(input) {
+        const preview = document.getElementById('handover_photo_preview');
+        if (input.files && input.files[0]) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                preview.src = e.target.result;
+                preview.style.display = 'block';
+            };
+            reader.readAsDataURL(input.files[0]);
+        }
+    }
+
+    function captureHandoverGPS() {
+        const statusEl = document.getElementById('handover_gps_status');
+        if (!navigator.geolocation) {
+            statusEl.textContent = 'Geolocation is not supported by your browser.';
+            statusEl.className = 'small text-danger mt-1 d-block';
+            return;
+        }
+        statusEl.textContent = 'Capturing GPS coordinates...';
+        statusEl.className = 'small text-muted mt-1 d-block';
+        navigator.geolocation.getCurrentPosition(
+            function(pos) {
+                document.getElementById('pickup_latitude').value = pos.coords.latitude.toFixed(7);
+                document.getElementById('pickup_longitude').value = pos.coords.longitude.toFixed(7);
+                statusEl.textContent = 'Location verified automatically.';
+                statusEl.className = 'small text-success mt-1 d-block';
+            },
+            function(err) {
+                statusEl.textContent = 'GPS error: ' + err.message + '. Please allow location access.';
+                statusEl.className = 'small text-danger mt-1 d-block';
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+        );
+    }
 </script>
+
+<!-- Seller Pickup Confirmation Modal -->
+<div class="modal fade" id="handoverModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="handoverForm" method="POST" enctype="multipart/form-data">
+                @csrf
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-camera-fill text-primary me-2"></i>Confirm Cloth Pickup</h5>
+                    <button type="button" class="btn-close ms-auto" data-dismiss="modal" aria-label="Close" style="background: none; border: none; font-size: 1.2rem;">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Click or upload a photo of <strong id="handover_buyer_name">the buyer</strong> receiving the cloth. Location is verified automatically.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">1. Buyer Receiving Cloth Photo *</label>
+                        <input type="file" name="pickup_photo" id="pickup_photo_input" class="form-control" accept="image/*" capture="environment" required onchange="previewHandoverPhoto(this)">
+                        <img id="handover_photo_preview" src="" alt="Preview" class="mt-2 rounded border" style="display:none; max-height: 180px; width: 100%; object-fit: cover;">
+                    </div>
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label small fw-bold mb-0">2. Pickup Location *</label>
+                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="captureHandoverGPS()">
+                                <i class="bi bi-crosshair"></i> Refresh Location
+                            </button>
+                        </div>
+                        <input type="hidden" name="pickup_latitude" id="pickup_latitude" required>
+                        <input type="hidden" name="pickup_longitude" id="pickup_longitude" required>
+                        <small id="handover_gps_status" class="small text-muted mt-1 d-block"></small>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-bold"><i class="bi bi-check-circle me-1"></i> Confirm Pickup</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 <style>
     .table thead th {

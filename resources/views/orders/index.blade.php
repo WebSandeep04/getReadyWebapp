@@ -21,6 +21,30 @@
     .tracking-label { font-size: 0.65rem; text-transform: uppercase; color: #94a3b8; display: block; }
     .btn-track { font-size: 0.7rem; font-weight: 800; color: #3b82f6; text-decoration: none; }
 
+    /* Responsive Order Action Buttons */
+    .sale-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: center;
+    }
+    .sale-actions .btn-sale-action {
+        white-space: nowrap;
+        flex: 0 1 auto;
+    }
+    .mobile-order-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        width: 100%;
+    }
+    .mobile-order-actions .btn {
+        flex: 1 1 calc(50% - 0.25rem);
+        min-width: 130px;
+        text-align: center;
+        white-space: nowrap;
+    }
+
     /* Premium Extension Modal Styles */
     #extensionModal .modal-content {
         overflow: hidden;
@@ -77,6 +101,95 @@
         box-shadow: none;
     }
 </style>
+<!-- Buyer Return Cloth Modal (Photo + Location) -->
+<div class="modal fade" id="buyerReturnModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="buyerReturnForm" method="POST" enctype="multipart/form-data">
+                @csrf
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-camera-fill text-success me-2"></i>Return Cloth to Seller</h5>
+                    <button type="button" class="btn-close ms-auto" data-dismiss="modal" aria-label="Close" style="background: none; border: none; font-size: 1.2rem;">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Upload a photo of the cloth as you return it to the seller. Your return location is verified automatically.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">1. Returned Cloth Photo *</label>
+                        <input type="file" name="return_photo" id="buyer_return_photo_input" class="form-control" accept="image/*" capture="environment" required onchange="previewBuyerReturnPhoto(this)">
+                        <img id="buyer_return_photo_preview" src="" alt="Preview" class="mt-2 rounded border" style="display:none; max-height: 180px; width: 100%; object-fit: cover;">
+                    </div>
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label small fw-bold mb-0">2. Return Location *</label>
+                            <button type="button" class="btn btn-sm btn-outline-success" onclick="captureBuyerReturnLocation()">
+                                <i class="bi bi-crosshair"></i> Refresh Location
+                            </button>
+                        </div>
+                        <input type="hidden" name="seller_id" id="buyer_return_seller_id" value="">
+                        <input type="hidden" name="return_latitude" id="buyer_return_latitude" required>
+                        <input type="hidden" name="return_longitude" id="buyer_return_longitude" required>
+                        <small id="buyer_return_location_status" class="small text-muted mt-1 d-block"></small>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success fw-bold"><i class="bi bi-check2-all me-1"></i> Confirm Return</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function openBuyerReturnModal(orderId, sellerId, sellerName) {
+    const form = document.getElementById('buyerReturnForm');
+    form.action = '/orders/' + orderId + '/confirm-return';
+    document.getElementById('buyer_return_seller_id').value = sellerId || '';
+    document.getElementById('buyer_return_photo_preview').style.display = 'none';
+    document.getElementById('buyer_return_photo_input').value = '';
+    $('#buyerReturnModal').modal('show');
+    captureBuyerReturnLocation();
+}
+
+function previewBuyerReturnPhoto(input) {
+    const preview = document.getElementById('buyer_return_photo_preview');
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            preview.src = e.target.result;
+            preview.style.display = 'block';
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+function captureBuyerReturnLocation() {
+    const statusEl = document.getElementById('buyer_return_location_status');
+    if (!navigator.geolocation) {
+        statusEl.textContent = 'Geolocation is not supported by your browser.';
+        statusEl.className = 'small text-danger mt-1 d-block';
+        return;
+    }
+    statusEl.textContent = 'Verifying location...';
+    statusEl.className = 'small text-muted mt-1 d-block';
+    navigator.geolocation.getCurrentPosition(
+        function(pos) {
+            document.getElementById('buyer_return_latitude').value = pos.coords.latitude.toFixed(7);
+            document.getElementById('buyer_return_longitude').value = pos.coords.longitude.toFixed(7);
+            statusEl.textContent = 'Location verified automatically.';
+            statusEl.className = 'small text-success mt-1 d-block';
+        },
+        function(err) {
+            statusEl.textContent = 'Location error: ' + err.message + '. Please allow location access.';
+            statusEl.className = 'small text-danger mt-1 d-block';
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+    );
+}
+</script>
+
 @endsection
 
 @section('content')
@@ -85,7 +198,7 @@
     <div class="management-header">
         <div class="management-title">
             <h2>My Orders Dashboard</h2>
-            <p>Manage your rentals, track shipments, and view order history</p>
+            <p>Manage your rentals, track pickups &amp; returns, and view order history</p>
         </div>
         <div class="management-actions">
             <a href="{{ route('home') }}" class="btn btn-outline-secondary rounded-pill px-4">
@@ -184,7 +297,7 @@
             @foreach($orders as $order)
                 @php
                     $latestPayment = $order->payments->sortByDesc('paid_at')->first();
-                    $canRate = in_array($order->status, ['Delivered', 'Returned']);
+                    $canRate = in_array($order->status, ['Delivered', 'Picked Up', 'Returned']);
                     $hasRated = \App\Models\Rating::where('order_id', $order->id)->where('rater_id', auth()->id())->exists();
                     $firstItem = $order->items->first();
 
@@ -210,7 +323,7 @@
                         $extInvoices = $allInvoices->whereNotNull('order_extension_id');
                         
                         $showMainInvoices = $mainInvoices->isNotEmpty();
-                        if ($order->status === 'Delivered') {
+                        if (in_array($order->status, ['Delivered', 'Picked Up'])) {
                             $showMainInvoices = $showMainInvoices && ($order->delivered_at && $order->delivered_at->addMinutes(2)->isPast());
                         } elseif (in_array($order->status, ['Pending', 'Confirmed', 'Shipped', 'Order Confirmed & Shipment Created'])) {
                             $showMainInvoices = false;
@@ -275,7 +388,7 @@
                     <div class="sale-info">
                         <div class="order-meta">
                             <span class="order-id d-none d-md-block">ORD #{{ str_pad($order->id, 5, '0', STR_PAD_LEFT) }}</span>
-                            <span class="status-badge {{ strtolower($order->status) == 'delivered' ? 'badge-approved' : (strtolower($order->status) == 'cancelled' ? 'badge-rejected' : 'badge-pending') }}">
+                            <span class="status-badge {{ in_array(strtolower($order->status), ['delivered', 'picked up', 'returned']) ? 'badge-approved' : (strtolower($order->status) == 'cancelled' ? 'badge-rejected' : 'badge-pending') }}">
                                 {{ $order->status }}
                             </span>
                             <div class="ms-auto d-flex align-items-center gap-3">
@@ -304,28 +417,73 @@
                                     @endif
                                 </div>
 
-                                <!-- Tracking Info -->
-                                @if($order->shipments->isNotEmpty())
-                                    <div class="row g-2">
-                                        @foreach($order->shipments as $shipment)
-                                            <div class="col-sm-6">
-                                                <div class="tracking-pill">
-                                                    <div>
-                                                        <span class="tracking-label">{{ $shipment->type === 'reverse' ? 'Return Shipment' : 'Outgoing Shipment' }}</span>
-                                                        <span class="tracking-info">AWB: {{ $shipment->waybill_number }}</span>
-                                                    </div>
-                                                    @if($shipment->tracking_url)
-                                                        <a href="{{ $shipment->tracking_url }}" target="_blank" class="btn-track">TRACK</a>
-                                                    @endif
-                                                </div>
+                                <!-- In-Person Pickup & Return Info (Per Seller for Multi-Seller Orders) -->
+                                @php
+                                    $itemsBySeller = $order->items->groupBy(function($it) {
+                                        return $it->seller_id ?? ($it->cloth ? $it->cloth->user_id : 0);
+                                    });
+                                @endphp
+                                @foreach($itemsBySeller as $sId => $sItems)
+                                    @php
+                                        $sFirst = $sItems->first();
+                                        $sUser = $sFirst && $sFirst->cloth ? $sFirst->cloth->user : null;
+                                        $sClothLoc = ($sFirst && $sFirst->cloth && $sFirst->cloth->location_name && !str_starts_with(trim($sFirst->cloth->location_name), 'In-Person Pickup'))
+                                            ? $sFirst->cloth->location_name
+                                            : null;
+                                        $sItemAddr = $sFirst ? trim(implode(', ', array_filter([$sFirst->seller_address, $sFirst->seller_city, $sFirst->seller_state, $sFirst->seller_pincode]))) : '';
+                                        $sUserAddr = $sUser ? trim(implode(', ', array_filter([$sUser->address, $sUser->city, $sUser->state, $sUser->pincode]))) : '';
+                                        $sFullAddr = $sClothLoc ?: ($sItemAddr ?: ($sUserAddr ?: 'Contact seller for exact pickup address'));
+                                        $sPickup = $order->pickups->firstWhere('seller_id', $sId) ?? ($itemsBySeller->count() === 1 ? $order->pickup : null);
+                                        $sHasRental = $sItems->where('purchase_type', '!=', 'buy')->count() > 0;
+                                    @endphp
+                                    <div class="p-3 rounded-3 border small mt-2" style="background: #f8faff; border-left: 4px solid #3b82f6 !important;">
+                                        <div class="fw-bold text-primary text-uppercase mb-1" style="font-size: 0.72rem; letter-spacing: 0.04em;">
+                                            <i class="bi bi-geo-alt-fill text-danger me-1"></i> Pickup Address &amp; Seller Contact
+                                        </div>
+                                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-1">
+                                            <div>
+                                                <span class="fw-bold text-dark">{{ $sUser ? $sUser->name : ($sFirst->seller_name ?? 'Seller') }}</span>
+                                                @if($sUser && $sUser->phone)
+                                                    · <a href="tel:{{ $sUser->phone }}" class="fw-semibold text-decoration-none"><i class="bi bi-telephone-fill text-success me-1"></i>{{ $sUser->phone }}</a>
+                                                @elseif($sFirst && $sFirst->seller_phone)
+                                                    · <a href="tel:{{ $sFirst->seller_phone }}" class="fw-semibold text-decoration-none"><i class="bi bi-telephone-fill text-success me-1"></i>{{ $sFirst->seller_phone }}</a>
+                                                @endif
                                             </div>
-                                        @endforeach
+                                            <span class="text-muted" style="font-size: 0.75rem;">
+                                                {{ $sItems->map(fn($i) => $i->cloth->title ?? 'Item')->implode(', ') }}
+                                            </span>
+                                        </div>
+                                        <div class="text-dark mb-1">
+                                            <i class="bi bi-geo-alt-fill text-danger me-1"></i> {{ $sFullAddr }}
+                                        </div>
+                                        @if($sPickup && $sPickup->pickup_photo)
+                                            <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-1 pt-1 border-top">
+                                                <div class="d-flex align-items-center gap-2">
+                                                    <a href="{{ asset('storage/' . $sPickup->pickup_photo) }}" target="_blank">
+                                                        <img src="{{ asset('storage/' . $sPickup->pickup_photo) }}" alt="Pickup Proof" style="width: 36px; height: 36px; object-fit: cover; border-radius: 6px;">
+                                                    </a>
+                                                    <span class="fw-bold text-success"><i class="bi bi-check-circle-fill me-1"></i> Picked Up {{ $sPickup->picked_up_at ? $sPickup->picked_up_at->format('d M, h:i A') : '' }}</span>
+                                                </div>
+                                                @if($sHasRental && !$sPickup->return_photo)
+                                                    <!-- <button type="button" class="btn btn-success btn-sm rounded-pill px-3 fw-bold"
+                                                            onclick="openBuyerReturnModal({{ $order->id }}, {{ (int)$sId }}, '{{ addslashes($sUser ? $sUser->name : ($sFirst->seller_name ?? 'Seller')) }}')">
+                                                        <i class="bi bi-camera-fill me-1"></i> Return to Seller (Photo)
+                                                    </button> -->
+                                                @endif
+                                            </div>
+                                        @elseif($order->status !== 'Cancelled' && $order->status !== 'Pending')
+                                            <div class="fw-semibold text-primary"><i class="bi bi-person-walking me-1"></i> Ready for In-Person Pickup</div>
+                                        @endif
+                                        @if($sPickup && $sPickup->return_photo)
+                                            <div class="d-flex align-items-center gap-2 mt-1 pt-1 border-top">
+                                                <a href="{{ asset('storage/' . $sPickup->return_photo) }}" target="_blank">
+                                                    <img src="{{ asset('storage/' . $sPickup->return_photo) }}" alt="Return Proof" style="width: 36px; height: 36px; object-fit: cover; border-radius: 6px;">
+                                                </a>
+                                                <span class="fw-bold text-primary"><i class="bi bi-check2-all me-1"></i> Returned {{ $sPickup->returned_at ? $sPickup->returned_at->format('d M, h:i A') : '' }}</span>
+                                            </div>
+                                        @endif
                                     </div>
-                                @else
-                                    <div class="text-muted extra-small fw-bold mt-2">
-                                        <i class="bi bi-hourglass-split me-1"></i> PREPARING FOR SHIPMENT...
-                                    </div>
-                                @endif
+                                @endforeach
                             </div>
 
                             <div class="col-lg-5 text-lg-end mt-3 mt-lg-0">
@@ -338,19 +496,25 @@
                                     </div>
                                 </div>
 
-                                <!-- Mobile Footer Row: Price Left, Extend Right -->
-                                <div class="d-md-none mt-3 d-flex justify-content-between align-items-center pt-3 border-top">
-                                    <div>
-                                        <span class="text-muted extra-small fw-800 d-block mb-1">TOTAL PAID</span>
-                                        <span class="fs-5 fw-800 text-dark">₹{{ number_format($order->total_amount + ($order->has_rental_items ? $order->security_amount : 0)) }}</span>
+                                <!-- Mobile Footer Row: Price Top, Wrapping Actions Below -->
+                                <div class="d-md-none mt-3 pt-3 border-top">
+                                    <div class="d-flex justify-content-between align-items-center mb-3">
+                                        <div>
+                                            <span class="text-muted extra-small fw-800 d-block mb-1">TOTAL PAID</span>
+                                            <span class="fs-5 fw-800 text-dark">₹{{ number_format($order->total_amount + ($order->has_rental_items ? $order->security_amount : 0)) }}</span>
+                                        </div>
                                         @if($latestPayment)
                                             <div class="extra-small text-success fw-800">
-                                                <i class="bi bi-check-circle-fill"></i> RAZORPAY
+                                                <i class="bi bi-check-circle-fill"></i> {{ strtoupper($latestPayment->payment_method) }}
                                             </div>
                                         @endif
                                     </div>
-                                    <div class="d-flex flex-column align-items-end gap-2">
-                                        @if($order->has_rental_items && $order->status === 'Delivered')
+                                    <div class="mobile-order-actions">
+                                        @if($order->has_rental_items && in_array($order->status, ['Delivered', 'Picked Up']))
+                                            <button type="button" class="btn btn-success btn-sm rounded-pill px-3 fw-bold"
+                                                    onclick="openBuyerReturnModal({{ $order->id }})">
+                                                <i class="bi bi-camera-fill me-1"></i> Return Cloth (Photo)
+                                            </button>
                                             <button type="button" class="btn btn-premium px-3 py-2 rounded-pill fw-900 shadow-sm" style="font-size: 0.72rem;" data-toggle="modal" data-target="#extensionModal"
                                                 data-order-id="{{ $order->id }}" 
                                                 data-current-to="{{ ($order->return_date ?? \Carbon\Carbon::parse($order->rental_to)->addDay())->format('d M Y') }}"
@@ -372,7 +536,7 @@
                                             </button>
                                         @endif
 
-                                        @if($canRate || $order->status === 'Delivered')
+                                        @if($canRate || in_array($order->status, ['Delivered', 'Picked Up']))
                                             @if($hasRated)
                                                 <button class="btn btn-outline-success btn-sale-action px-3" style="font-size: 0.72rem; height: 34px;" disabled>
                                                     <i class="bi bi-check-circle-fill me-1"></i> RATED
@@ -392,8 +556,12 @@
                                     </div>
                                 </div>
 
-                                <div class="sale-actions justify-content-lg-end d-none d-md-flex">
-                                    @if($order->has_rental_items && $order->status === 'Delivered')
+                                <div class="sale-actions justify-content-lg-end d-none d-md-flex flex-wrap gap-2">
+                                    @if($order->has_rental_items && in_array($order->status, ['Delivered', 'Picked Up']))
+                                         <button type="button" class="btn btn-success btn-sale-action fw-bold"
+                                                 onclick="openBuyerReturnModal({{ $order->id }})">
+                                            <i class="bi bi-camera-fill me-1"></i> RETURN CLOTH (PHOTO)
+                                         </button>
                                          <button type="button" class="btn btn-premium btn-sale-action" data-toggle="modal" data-target="#extensionModal"
                                             data-order-id="{{ $order->id }}" 
                                             data-current-to="{{ ($order->return_date ?? \Carbon\Carbon::parse($order->rental_to)->addDay())->format('d M Y') }}"
@@ -415,7 +583,7 @@
                                          </button>
                                     @endif
 
-                                    @if($canRate || $order->status === 'Delivered')
+                                    @if($canRate || in_array($order->status, ['Delivered', 'Picked Up']))
                                         @if($hasRated)
                                             <button class="btn btn-premium-success btn-sale-action opacity-75" disabled>
                                                 <i class="bi bi-check-circle-fill"></i> RATED
@@ -749,6 +917,95 @@
         </div>
     </div>
 </div>
+<!-- Buyer Return Cloth Modal (Photo + Location) -->
+<div class="modal fade" id="buyerReturnModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="buyerReturnForm" method="POST" enctype="multipart/form-data">
+                @csrf
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-camera-fill text-success me-2"></i>Return Cloth to Seller</h5>
+                    <button type="button" class="btn-close ms-auto" data-dismiss="modal" aria-label="Close" style="background: none; border: none; font-size: 1.2rem;">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Upload a photo of the cloth as you return it to the seller. Your return location is verified automatically.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">1. Returned Cloth Photo *</label>
+                        <input type="file" name="return_photo" id="buyer_return_photo_input" class="form-control" accept="image/*" capture="environment" required onchange="previewBuyerReturnPhoto(this)">
+                        <img id="buyer_return_photo_preview" src="" alt="Preview" class="mt-2 rounded border" style="display:none; max-height: 180px; width: 100%; object-fit: cover;">
+                    </div>
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label small fw-bold mb-0">2. Return Location *</label>
+                            <button type="button" class="btn btn-sm btn-outline-success" onclick="captureBuyerReturnLocation()">
+                                <i class="bi bi-crosshair"></i> Refresh Location
+                            </button>
+                        </div>
+                        <input type="hidden" name="seller_id" id="buyer_return_seller_id" value="">
+                        <input type="hidden" name="return_latitude" id="buyer_return_latitude" required>
+                        <input type="hidden" name="return_longitude" id="buyer_return_longitude" required>
+                        <small id="buyer_return_location_status" class="small text-muted mt-1 d-block"></small>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success fw-bold"><i class="bi bi-check2-all me-1"></i> Confirm Return</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function openBuyerReturnModal(orderId, sellerId, sellerName) {
+    const form = document.getElementById('buyerReturnForm');
+    form.action = '/orders/' + orderId + '/confirm-return';
+    document.getElementById('buyer_return_seller_id').value = sellerId || '';
+    document.getElementById('buyer_return_photo_preview').style.display = 'none';
+    document.getElementById('buyer_return_photo_input').value = '';
+    $('#buyerReturnModal').modal('show');
+    captureBuyerReturnLocation();
+}
+
+function previewBuyerReturnPhoto(input) {
+    const preview = document.getElementById('buyer_return_photo_preview');
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            preview.src = e.target.result;
+            preview.style.display = 'block';
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+function captureBuyerReturnLocation() {
+    const statusEl = document.getElementById('buyer_return_location_status');
+    if (!navigator.geolocation) {
+        statusEl.textContent = 'Geolocation is not supported by your browser.';
+        statusEl.className = 'small text-danger mt-1 d-block';
+        return;
+    }
+    statusEl.textContent = 'Verifying location...';
+    statusEl.className = 'small text-muted mt-1 d-block';
+    navigator.geolocation.getCurrentPosition(
+        function(pos) {
+            document.getElementById('buyer_return_latitude').value = pos.coords.latitude.toFixed(7);
+            document.getElementById('buyer_return_longitude').value = pos.coords.longitude.toFixed(7);
+            statusEl.textContent = 'Location verified automatically.';
+            statusEl.className = 'small text-success mt-1 d-block';
+        },
+        function(err) {
+            statusEl.textContent = 'Location error: ' + err.message + '. Please allow location access.';
+            statusEl.className = 'small text-danger mt-1 d-block';
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+    );
+}
+</script>
+
 @endsection
 
 @section('scripts')
@@ -1136,4 +1393,93 @@
         });
     });
 </script>
+<!-- Buyer Return Cloth Modal (Photo + Location) -->
+<div class="modal fade" id="buyerReturnModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <form id="buyerReturnForm" method="POST" enctype="multipart/form-data">
+                @csrf
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title fw-bold"><i class="bi bi-camera-fill text-success me-2"></i>Return Cloth to Seller</h5>
+                    <button type="button" class="btn-close ms-auto" data-dismiss="modal" aria-label="Close" style="background: none; border: none; font-size: 1.2rem;">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted mb-3">
+                        Upload a photo of the cloth as you return it to the seller. Your return location is verified automatically.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">1. Returned Cloth Photo *</label>
+                        <input type="file" name="return_photo" id="buyer_return_photo_input" class="form-control" accept="image/*" capture="environment" required onchange="previewBuyerReturnPhoto(this)">
+                        <img id="buyer_return_photo_preview" src="" alt="Preview" class="mt-2 rounded border" style="display:none; max-height: 180px; width: 100%; object-fit: cover;">
+                    </div>
+                    <div class="mb-2">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label small fw-bold mb-0">2. Return Location *</label>
+                            <button type="button" class="btn btn-sm btn-outline-success" onclick="captureBuyerReturnLocation()">
+                                <i class="bi bi-crosshair"></i> Refresh Location
+                            </button>
+                        </div>
+                        <input type="hidden" name="seller_id" id="buyer_return_seller_id" value="">
+                        <input type="hidden" name="return_latitude" id="buyer_return_latitude" required>
+                        <input type="hidden" name="return_longitude" id="buyer_return_longitude" required>
+                        <small id="buyer_return_location_status" class="small text-muted mt-1 d-block"></small>
+                    </div>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success fw-bold"><i class="bi bi-check2-all me-1"></i> Confirm Return</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+function openBuyerReturnModal(orderId, sellerId, sellerName) {
+    const form = document.getElementById('buyerReturnForm');
+    form.action = '/orders/' + orderId + '/confirm-return';
+    document.getElementById('buyer_return_seller_id').value = sellerId || '';
+    document.getElementById('buyer_return_photo_preview').style.display = 'none';
+    document.getElementById('buyer_return_photo_input').value = '';
+    $('#buyerReturnModal').modal('show');
+    captureBuyerReturnLocation();
+}
+
+function previewBuyerReturnPhoto(input) {
+    const preview = document.getElementById('buyer_return_photo_preview');
+    if (input.files && input.files[0]) {
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            preview.src = e.target.result;
+            preview.style.display = 'block';
+        };
+        reader.readAsDataURL(input.files[0]);
+    }
+}
+
+function captureBuyerReturnLocation() {
+    const statusEl = document.getElementById('buyer_return_location_status');
+    if (!navigator.geolocation) {
+        statusEl.textContent = 'Geolocation is not supported by your browser.';
+        statusEl.className = 'small text-danger mt-1 d-block';
+        return;
+    }
+    statusEl.textContent = 'Verifying location...';
+    statusEl.className = 'small text-muted mt-1 d-block';
+    navigator.geolocation.getCurrentPosition(
+        function(pos) {
+            document.getElementById('buyer_return_latitude').value = pos.coords.latitude.toFixed(7);
+            document.getElementById('buyer_return_longitude').value = pos.coords.longitude.toFixed(7);
+            statusEl.textContent = 'Location verified automatically.';
+            statusEl.className = 'small text-success mt-1 d-block';
+        },
+        function(err) {
+            statusEl.textContent = 'Location error: ' + err.message + '. Please allow location access.';
+            statusEl.className = 'small text-danger mt-1 d-block';
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+    );
+}
+</script>
+
 @endsection

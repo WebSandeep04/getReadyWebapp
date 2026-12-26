@@ -17,16 +17,10 @@ class PriceCalculatorService
     {
         $seller = $cloth->user;
         
-        // 1. Base Rent Calculation (4-day rule)
-        // Rent price is for 4 days.
-        $baseRentFor4Days = (float) $cloth->rent_price;
-        $dailyRate = $baseRentFor4Days / 4;
-        
-        $baseRent = $baseRentFor4Days;
-        if ($days > 4) {
-            $extraDays = $days - 4;
-            $baseRent += $extraDays * $dailyRate;
-        }
+        // 1. Base Rent Calculation (per-day pricing, minimum 1 day)
+        $days = max(1, $days);
+        $dailyRate = (float) $cloth->rent_price;
+        $baseRent = $dailyRate * $days;
         
         // 2. Platform Fees (20/20 model)
         $buyerComm = $baseRent * 0.20;
@@ -74,10 +68,9 @@ class PriceCalculatorService
     public function calculateExtension(Cloth $cloth, int $extraDays)
     {
         $seller = $cloth->user;
-        $baseRentFor4Days = (float) $cloth->rent_price;
-        $dailyRate = $baseRentFor4Days / 4;
+        $dailyRate = (float) $cloth->rent_price;
         
-        $baseRent = $extraDays * $dailyRate;
+        $baseRent = max(1, $extraDays) * $dailyRate;
         
         // 2. Platform Fees (20/20 model)
         $buyerComm = $baseRent * 0.20;
@@ -205,7 +198,7 @@ class PriceCalculatorService
 
         // We also need to map the delta payouts.
         // E.g., The seller's total purchase payout minus what they already got for rent
-        $netSellerPayoutDelta = $purchasePricing['net_seller_payout'] - $this->calculate($cloth, max(4, $orderItem->rental_days ?? 4))['net_seller_payout'];
+        $netSellerPayoutDelta = $purchasePricing['net_seller_payout'] - $this->calculate($cloth, max(1, $orderItem->rental_days ?? 1))['net_seller_payout'];
 
         return [
             'total_purchase_value' => round($totalPurchaseValue, 2),

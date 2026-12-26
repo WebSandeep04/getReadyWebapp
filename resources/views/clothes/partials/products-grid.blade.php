@@ -39,6 +39,18 @@
                         </span>
                     @endif
                 </div>
+                @php
+                    $cardFullAddr = $cloth->location_name
+                        ?: ($cloth->user ? trim(implode(', ', array_filter([$cloth->user->address, $cloth->user->city, $cloth->user->state, $cloth->user->pincode]))) : 'Local Pickup');
+                @endphp
+                <div class="mb-2 small text-muted">
+                    <i class="bi bi-geo-alt-fill text-danger me-1"></i>
+                    @if(isset($cloth->distance_km) && $cloth->distance_km !== null)
+                        <span class="fw-semibold text-dark">{{ number_format($cloth->distance_km, 1) }} km away</span> · {{ $cardFullAddr ?: 'Local Pickup' }}
+                    @else
+                        {{ $cardFullAddr ?: 'Local Pickup' }}
+                    @endif
+                </div>
                 <div class="product-pricing">
                     <div class="price-row">
                         <span class="price-label"><i class="bi bi-calendar2-check me-1"></i> RENT:</span>

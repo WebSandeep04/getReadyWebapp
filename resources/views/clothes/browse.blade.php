@@ -900,12 +900,13 @@ $(document).ready(function() {
         $productsGrid.hide();
         $paginationWrapper.hide();
         
-        // Update URL without reload
+        // Update URL without reload (use relative path to avoid origin/port mismatch)
+        const browsePath = '{{ route("clothes.index", [], false) }}';
         const queryString = $.param(filters);
-        window.history.pushState({filters: filters}, '', '{{ route("clothes.index") }}?' + queryString);
+        window.history.pushState({filters: filters}, '', browsePath + '?' + queryString);
         
         $.ajax({
-            url: '{{ route("clothes.index") }}',
+            url: browsePath,
             method: 'GET',
             data: filters,
             headers: {
@@ -937,8 +938,19 @@ $(document).ready(function() {
     // Debounced filter update
     const debouncedLoadProducts = debounce(loadProducts, 300);
     
-    // Handle all filter changes (Sidebar & Mobile Bar)
+    // Handle all filter changes (Sidebar & Mobile Bar) + sync duplicate desktop/mobile inputs
     $(document).on('change', '.sidebar-filters input, .mobile-filter-bar input, #sortBy, #radiusFilter', function() {
+        const $el = $(this);
+        const name = $el.attr('name');
+        if (name) {
+            if ($el.is(':checkbox')) {
+                $(`input[name="${name}"][value="${$el.val()}"]`).prop('checked', $el.is(':checked'));
+            } else if ($el.is(':radio')) {
+                $(`input[name="${name}"][value="${$el.val()}"]`).prop('checked', true);
+            } else {
+                $(`input[name="${name}"]`).val($el.val());
+            }
+        }
         debouncedLoadProducts(1);
     });
 
@@ -967,7 +979,7 @@ $(document).ready(function() {
             function() {
                 // Silent fallback if user denies location
             },
-            { enableHighAccuracy: false, timeout: 8000 }
+            { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
         );
     }
 
@@ -1101,14 +1113,24 @@ $(document).ready(function() {
     $('.star-filter-icon').on('click', function() {
         let rating = $(this).data('rating');
         let container = $(this).closest('.star-rating-filter');
-        container.find('input[type="hidden"]').val(rating);
+        let inputName = container.find('input[type="hidden"]').attr('name');
+        if (inputName) {
+            $(`input[name="${inputName}"]`).val(rating);
+        } else {
+            container.find('input[type="hidden"]').val(rating);
+        }
         container.find('.clear-rating').show();
         debouncedLoadProducts(1);
     });
 
     $('.clear-rating').on('click', function() {
         let container = $(this).closest('.star-rating-filter');
-        container.find('input[type="hidden"]').val('');
+        let inputName = container.find('input[type="hidden"]').attr('name');
+        if (inputName) {
+            $(`input[name="${inputName}"]`).val('');
+        } else {
+            container.find('input[type="hidden"]').val('');
+        }
         $(this).hide();
         container.trigger('mouseleave'); // reset visual to 0
         debouncedLoadProducts(1);

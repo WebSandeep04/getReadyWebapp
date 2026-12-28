@@ -12,10 +12,13 @@ class ProductController extends Controller
 {
     public function index(Request $request)
     {
-        // Start with approved and available clothes
+        // Start with approved clothes (available by default unless filtering by 'sold' or 'any')
         $query = Cloth::with(['images', 'user', 'category', 'brand', 'size', 'color', 'fabric', 'condition', 'fitType', 'bottomType'])
-            ->where('is_approved', 1)
-            ->where('is_available', true);
+            ->where('is_approved', 1);
+
+        if (!$request->filled('status')) {
+            $query->where('is_available', true);
+        }
 
         // Filter by categories (multiple selection)
         if ($request->filled('categories')) {
@@ -170,12 +173,14 @@ class ProductController extends Controller
             $query->whereRaw('(SELECT COALESCE(AVG(rating), 0) FROM product_reviews WHERE product_reviews.cloth_id = clothes.id) >= ?', [$minRating]);
         }
 
-        // Filter by MRP Range
-        if ($request->filled('mrp_min')) {
+        // Filter by MRP Range (don't exclude NULL MRP when min is 0)
+        if ($request->filled('mrp_min') && (float) $request->mrp_min > 0) {
             $query->where('mrp', '>=', $request->mrp_min);
         }
-        if ($request->filled('mrp_max')) {
-            $query->where('mrp', '<=', $request->mrp_max);
+        if ($request->filled('mrp_max') && (float) $request->mrp_max < 50000) {
+            $query->where(function($mq) use ($request) {
+                $mq->where('mrp', '<=', $request->mrp_max)->orWhereNull('mrp');
+            });
         }
 
         // Location-based search & nearest distance calculation

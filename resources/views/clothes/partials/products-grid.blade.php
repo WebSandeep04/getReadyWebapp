@@ -46,7 +46,17 @@
                 <div class="mb-2 small text-muted">
                     <i class="bi bi-geo-alt-fill text-danger me-1"></i>
                     @if(isset($cloth->distance_km) && $cloth->distance_km !== null)
-                        <span class="fw-semibold text-dark">{{ number_format($cloth->distance_km, 1) }} km away</span> · {{ $cardFullAddr ?: 'Local Pickup' }}
+                        @php
+                            $distKm = (float) $cloth->distance_km;
+                            $distMeters = (int) round($distKm * 1000);
+                            if ($distMeters < 1000) {
+                                $distText = $distMeters . ' ' . ($distMeters === 1 ? 'meter' : 'meters') . ' away';
+                            } else {
+                                $roundedKm = round($distKm, 1);
+                                $distText = ($roundedKm == (int) $roundedKm ? (int) $roundedKm : number_format($roundedKm, 1)) . ' km away';
+                            }
+                        @endphp
+                        <span class="fw-semibold text-dark">{{ $distText }}</span> · {{ $cardFullAddr ?: 'Local Pickup' }}
                     @else
                         {{ $cardFullAddr ?: 'Local Pickup' }}
                     @endif

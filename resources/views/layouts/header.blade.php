@@ -386,7 +386,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         searchTimeout = setTimeout(() => {
-            fetch(`/ajax-search?query=${encodeURIComponent(query)}`)
+            const _lat = localStorage.getItem('gr_buyer_lat') || '';
+            const _lng = localStorage.getItem('gr_buyer_lng') || '';
+            const locParams = (_lat && _lng) ? `&lat=${encodeURIComponent(_lat)}&lng=${encodeURIComponent(_lng)}` : '';
+            fetch(`/ajax-search?query=${encodeURIComponent(query)}${locParams}`)
                 .then(response => response.json())
                 .then(data => {
                     resultsListEl.innerHTML = '';

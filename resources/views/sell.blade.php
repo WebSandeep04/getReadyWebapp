@@ -338,6 +338,52 @@
       </div>
       <textarea name="description" id="description" placeholder="Description" required>{{ old('description') }}</textarea>
       @error('description')<div class="text-danger small">{{ $message }}</div>@enderror
+
+      <!-- Pickup Location (Local Pickup) -->
+      <div class="mt-3 p-3 border rounded bg-light">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <label class="font-weight-bold mb-0"><i class="bi bi-geo-alt-fill text-danger mr-1"></i> Pickup Address</label>
+          <button type="button" class="btn btn-sm btn-outline-primary" onclick="detectSellLocation(this)">
+            <i class="bi bi-crosshair mr-1"></i> Use Current Location
+          </button>
+        </div>
+        <input type="text" name="location_name" id="sell_location_name" class="form-control mb-2"
+               placeholder="Full Address / Area / City / Pincode"
+               value="{{ old('location_name', trim((auth()->user()->address ? auth()->user()->address . ', ' : '') . (auth()->user()->city ?? '') . (auth()->user()->pincode ? ' - ' . auth()->user()->pincode : ''))) }}">
+        <input type="hidden" name="latitude" id="sell_latitude" value="{{ old('latitude', auth()->user()->latitude ?? '') }}">
+        <input type="hidden" name="longitude" id="sell_longitude" value="{{ old('longitude', auth()->user()->longitude ?? '') }}">
+        <small id="sell_location_status" class="text-muted d-block mt-1">Buyers near this address will see your cloth first and pick it up from here.</small>
+      </div>
+      <script>
+        function detectSellLocation(btn) {
+          const statusEl = document.getElementById('sell_location_status');
+          if (!navigator.geolocation) {
+            statusEl.textContent = 'Geolocation is not supported by your browser.';
+            statusEl.className = 'text-danger d-block mt-1';
+            return;
+          }
+          const origHtml = btn.innerHTML;
+          btn.disabled = true;
+          btn.innerHTML = 'Detecting...';
+          navigator.geolocation.getCurrentPosition(
+            function(pos) {
+              document.getElementById('sell_latitude').value = pos.coords.latitude.toFixed(7);
+              document.getElementById('sell_longitude').value = pos.coords.longitude.toFixed(7);
+              statusEl.textContent = 'Current location saved.';
+              statusEl.className = 'text-success d-block mt-1';
+              btn.disabled = false;
+              btn.innerHTML = origHtml;
+            },
+            function(err) {
+              statusEl.textContent = 'Could not detect GPS location: ' + err.message;
+              statusEl.className = 'text-danger d-block mt-1';
+              btn.disabled = false;
+              btn.innerHTML = origHtml;
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+          );
+        }
+      </script>
     </div>
 
     <div class="step-navigation">
@@ -682,7 +728,9 @@
             </div>
             <div class="form-group mb-3">
               <label class="font-weight-bold small">Pincode <span class="text-danger">*</span></label>
-              <input type="text" name="pincode" class="form-control form-control-sm" required maxlength="6" pattern="^(40[01]\d{3}|20[89]\d{3})$" title="Only Mumbai (400/401...) and Kanpur (208/209...) pincodes are allowed">
+              <input type="text" name="pincode" class="form-control form-control-sm" required maxlength="6"
+                     pattern="{{ app()->environment(['local', 'development', 'testing']) ? '\d{6}' : '40[01]\d{3}' }}"
+                     title="{{ app()->environment(['local', 'development', 'testing']) ? 'Enter a valid 6-digit pincode' : 'Only Mumbai (400/401...) pincodes are allowed' }}">
             </div>
             <div class="d-flex justify-content-between mt-4">
               <button type="button" class="btn btn-secondary btn-sm px-3" onclick="$('#addressFormContainer').hide(); $('#addressPrompt').fadeIn();">Back</button>

@@ -11,8 +11,6 @@ use App\Models\Shipment;
 use App\Services\PriceCalculatorService;
 use App\Services\AvailabilityService;
 use App\Services\InvoiceService;
-use App\Services\XpressbeesService;
-use App\Rules\ValidMumbaiPincode;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -36,29 +34,15 @@ class CheckoutController extends Controller
             return response()->json(['success' => false, 'message' => 'Your cart is empty'], 422);
         }
         
-        // Validate Address from Request
-        $deliveryAddress = $request->input('delivery_address');
-        if (empty($deliveryAddress)) {
-             return response()->json(['success' => false, 'message' => 'Delivery address is required.'], 422);
-        }
+        // In-Person Pickup: delivery address is optional (stored for record if provided)
+        $deliveryAddress = $request->input('delivery_address') ?: ($user->address ?: 'In-Person Pickup from Seller');
 
-        // Validate Pincode
-        if ($request->has('delivery_pincode')) {
-            $validator = Validator::make($request->all(), [
-                'delivery_pincode' => ['required', 'string', 'max:10', new ValidMumbaiPincode()],
-            ]);
-
-            if ($validator->fails()) {
-                return response()->json(['success' => false, 'message' => $validator->errors()->first('delivery_pincode')], 422);
-            }
-        }
-
-        // Update User Profile with new delivery address if provided
-        if ($request->has('delivery_address')) {
+        // Update User Profile with address if provided
+        if ($request->filled('delivery_address') && $request->input('delivery_address') !== 'In-Person Pickup from Seller') {
             $user->address = $request->input('delivery_address');
-            if ($request->has('delivery_city')) $user->city = $request->input('delivery_city');
-            if ($request->has('delivery_state')) $user->state = $request->input('delivery_state');
-            if ($request->has('delivery_pincode')) $user->pincode = $request->input('delivery_pincode');
+            if ($request->filled('delivery_city')) $user->city = $request->input('delivery_city');
+            if ($request->filled('delivery_state')) $user->state = $request->input('delivery_state');
+            if ($request->filled('delivery_pincode')) $user->pincode = $request->input('delivery_pincode');
             $user->save();
         }
 
@@ -84,7 +68,7 @@ class CheckoutController extends Controller
                     'price' => $pricing['total_buyer_pay']
                 ];
             } else {
-                $days = $item->rental_days ?? 4;
+                $days = $item->rental_days ?? 1;
                 $pricing = $priceService->calculate($item->cloth, $days);
                 
                 $rentalSubtotal += $pricing['total_buyer_pay'] * $item->quantity;
@@ -107,18 +91,9 @@ class CheckoutController extends Controller
             return response()->json(['success' => false, 'message' => 'Unable to calculate order total'], 422);
         }
 
-        // --- FINAL AVAILABILITY & SELLER CHECK BEFORE CHECKOUT ---
+        // --- FINAL AVAILABILITY CHECK BEFORE CHECKOUT ---
         $availabilityService = new AvailabilityService();
         foreach ($cartItems as $item) {
-            // Check Seller Address
-            $seller = $item->cloth->user ?? null;
-            if (!$seller || empty($seller->address) || empty($seller->city) || empty($seller->state) || empty($seller->pincode)) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Sorry, the seller of "' . $item->cloth->title . '" has not provided a complete pickup address. Please remove it from your cart to proceed.'
-                ], 422);
-            }
-
             if ($item->purchase_type !== 'buy' && $item->rental_start_date && $item->rental_end_date) {
                 // If it's a rental, check if the dates are still available
                 $isAvailable = $availabilityService->isAvailable($item->cloth, $item->rental_start_date, $item->rental_end_date);
@@ -139,7 +114,7 @@ class CheckoutController extends Controller
             }
         }
 
-        $rentalTo = !empty($rentalEndDates) ? max($rentalEndDates) : now()->addDays(3);
+        $rentalTo = !empty($rentalEndDates) ? max($rentalEndDates) : now()->addDay();
 
         // Create Order Record
         $order = Order::create([
@@ -189,34 +164,6 @@ class CheckoutController extends Controller
                 'seller_commission_gst' => $pricing['seller_comm_gst'],
                 'tcs_amount' => $pricing['tcs'],
                 'is_seller_gst' => $pricing['is_seller_gst'],
-            ]);
-        }
-
-        // --- HANDLE COD vs ONLINE ---
-        $paymentMethod = $request->input('payment_method', 'online');
-
-        if ($paymentMethod === 'cod') {
-            // Process COD Order Immediately
-            
-            // 1. Create Pending Payment Record
-            Payment::create([
-                'order_id' => $order->id,
-                'payment_method' => 'cod',
-                'payment_status' => 'Pending', // pending until delivered
-                'amount' => $grandTotal,
-                'transaction_id' => 'COD-' . Str::upper(Str::random(8)),
-            ]);
-
-            // 2. Update Order Status
-            $order->update(['status' => 'Confirmed']);
-
-            // 3. Process Post-Order (Shipment, Inventory, Notifications)
-            $this->processPostOrderTasks($order, $user, $cartItems, 'COD');
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Order placed successfully via COD.',
-                'redirect' => route('orders.index'),
             ]);
         }
 
@@ -290,14 +237,13 @@ class CheckoutController extends Controller
             }
         }
 
-        // 2. Create Shipment
-        $this->createShipment($order, $user, $paymentType);
+        // 2. In-Person Pickup Flow (No courier/delivery shipment created)
 
         // 3. Send Notification to Buyer
         Notification::create([
             'user_id' => $user->id,
-            'title' => 'Order Placed Successfully',
-            'message' => "Your order #{$order->id} has been confirmed. Thank you for shopping with us!",
+            'title' => 'Booking Confirmed — Ready for Pickup',
+            'message' => "Your order #{$order->id} is confirmed! Visit the seller's pickup location to collect your cloth in person.",
             'type' => 'success',
             'icon' => 'bi-bag-check',
             'data' => ['order_id' => $order->id],
@@ -314,8 +260,8 @@ class CheckoutController extends Controller
                     
                     Notification::create([
                         'user_id' => $cloth->user_id,
-                        'title' => "New {$messageType}!",
-                        'message' => "Good news! Your item '{$cloth->title}' has been {$transactionType}.",
+                        'title' => "New {$messageType} — Pickup Scheduled!",
+                        'message' => "Your item '{$cloth->title}' has been {$transactionType}. When the buyer arrives to collect it, click their handover photo with GPS in My Sales.",
                         'type' => 'success',
                         'icon' => 'bi-cash-coin',
                         'data' => ['cloth_id' => $cloth->id, 'order_id' => $order->id],

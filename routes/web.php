@@ -288,6 +288,8 @@ Route::middleware(['auth'])->group(function () {
     Route::post('/checkout/verify', [CheckoutController::class, 'verifyPayment'])->name('checkout.verify');
     Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
     Route::post('/orders/{id}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
+    Route::post('/orders/{id}/handover', [OrderController::class, 'confirmHandover'])->name('orders.handover');
+    Route::post('/orders/{id}/confirm-return', [OrderController::class, 'confirmReturn'])->name('orders.confirm-return');
     Route::get('/my-sales', [OrderController::class, 'sales'])->name('orders.sales');
     Route::get('/transactions', [OrderController::class, 'transactions'])->name('transactions.index');
     Route::get('/invoices', [InvoiceController::class, 'index'])->name('invoices.index');

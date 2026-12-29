@@ -80,7 +80,7 @@ class CartController extends Controller
                 'rental_start_date' => 'required|date|after_or_equal:today',
                 'rental_end_date' => 'required|date|after:rental_start_date',
                 'total_rental_cost' => 'required|numeric|min:0',
-                'rental_days' => 'required|integer|min:4', // Minimum 4 days rental period
+                'rental_days' => 'required|integer|min:1', // Minimum 1 day rental (next-day return)
             ]);
 
             // Backend Availability Check
